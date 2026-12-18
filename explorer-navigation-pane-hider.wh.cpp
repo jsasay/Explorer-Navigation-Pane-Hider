@@ -1,8 +1,8 @@
 // ==WindhawkMod==
 // @id              explorer-navigation-pane-hider-jsasay
 // @name            Explorer Navigation Pane Hider
-// @description     Hide Home, Gallery, OneDrive, Recycle Bin, and custom items from the Windows 11 File Explorer navigation pane. Recycle Bin appears while its Explorer window/tab is open.
-// @version         1.0.2
+// @description     Customize the Windows 11 File Explorer navigation pane. Known limitation: Quick Access pinning may fail to refresh while Home is hidden on Windows 11 25H2.
+// @version         1.1.2
 // @author          jsasay
 // @github          https://github.com/jsasay
 // @license         MIT
@@ -16,54 +16,64 @@
 /*
 # Explorer Navigation Pane Hider
 
-A customizable Windows 11 File Explorer navigation pane (left sidebar) hider, independently maintained by **jsasay**. Hide Home, Gallery, OneDrive, Recycle Bin (except while it is open), and other selected navigation items; customize the rounded hover/selection highlight, color, and transparency. Based on the original mod by **rinosaur681**:
-https://github.com/rinosaur681
+A Windhawk mod for Windows 11 that lets you control which entries appear in File Explorer's navigation pane and customize its static hover/selection highlight. Maintained by **jsasay**.
 
-This fork retains the original navigation-item matching, pruning, timing, and custom-label functionality. It adds configurable rounded navigation highlights, Windows accent or custom colors, transparency, pinned-item gutter coverage, and optional Home/Gallery divider suppression without changing TreeView row metrics.
+> **Known limitation — Quick Access pinning:** On affected Windows 11 25H2 builds, pinning or unpinning folders while **Hide Home** is enabled may make Home briefly flash in the navigation pane, and the pinned-folder list may fail to update or remain visible there. This affects the same source whether installed directly through Windhawk or downloaded from GitHub; the distribution channel does not change Explorer's behavior. There is no reliable mod-side fix included in this release. For dependable pin management, turn **Hide Home** off before pinning or unpinning folders.
 
-## Credits
+## Features
 
-- **rinosaur681** — original Hide Home, Gallery & OneDrive in Explorer mod and the underlying navigation-item hiding functionality. Original source: https://github.com/ramensoftware/windhawk-mods/blob/main/mods/hide-home-gallery-explorer.wh.cpp
-- **VitalSkib** — source inspiration and adapted drawing implementation for the rounded navigation highlight, from Explorer Visual Tweaks Dark: https://github.com/VitalSkib/explorer-visual-tweaks-dark. The original MIT copyright and permission notice is retained in the relevant source section.
-- **jsasay** — independent maintenance, integration, and additional customization features in this fork: https://github.com/jsasay
+- Hide Home, Gallery, and OneDrive independently.
+- Hide Recycle Bin during normal browsing while allowing it in the Explorer window or tab currently displaying it.
+- Independently hide This PC, Network, Windows, Libraries, and Control Panel.
+- Hide custom navigation items with exact, contains, or starts-with matching.
+- Customize the static rounded hover and selected-item highlight with Windows accent or a custom color, transparency, corner radius, height, and horizontal insets.
+- Extend the highlight behind pinned-item icons without changing TreeView row metrics.
 
-This is a separately maintained fork, not an update published by the original author. Original authorship and third-party attribution are preserved above and in the relevant source sections.
+## Settings layout in 1.1.2
 
-## Release 1.0.2
+The settings panel is arranged into three sections:
 
-- Adds automatic Recycle Bin visibility management: the navigation-pane item is hidden during normal browsing and is preserved while an Explorer window/tab is displaying the Recycle Bin. It is hidden again after navigating away; closing the Recycle Bin window/tab naturally removes that window's navigation tree.
-- Detects the current Shell folder using the Explorer Shell view's absolute PIDL and the Windows Recycle Bin known-folder ID, with display-name/URL fallbacks. Detection is performed on the worker thread and is scoped to each Explorer window.
+1. **Navigation** — built-in visibility toggles, localized labels, and custom filters.
+2. **Appearance** — highlight enablement, color, transparency, corner radius, height, and insets.
+3. **Performance** — initial delay and navigation-tree scan interval.
 
-## Release 1.0.1
+The settings paths are retained from 1.1.1 wherever possible. This keeps existing saved values compatible with the reorganized display.
 
-- Fixes clicked/selected navigation items so they keep the same rounded highlight as hovered items, even when Explorer paints through a buffered device context or the pointer moves away.
-- Removes cursor-dependent TreeView identification from the paint path; only themed TreeView item backgrounds in this Explorer process are customized.
+## Windows 11 25H2: Home and Quick Access pinning
 
-## Release 1.0.0
+When **Hide Home** is enabled on affected Windows 11 25H2 builds, Explorer may temporarily recreate the Home row during a pin or unpin operation. The mod's normal hiding pass can remove that row again, which appears as a flicker. The navigation-pane pinned list may not update, and a newly pinned folder may not become available there even after reopening Explorer.
 
-- Establishes an independently maintained release with a distinct mod ID and name.
-- Retains the original Home, Gallery, OneDrive, and custom-label hiding options.
-- Adds configurable rounded hover/selection highlights with Windows accent or custom color and adjustable transparency.
-- Supports pinned-item gutter coverage and a static highlight (no animation or polling timers).
-- Suppresses the Home/Gallery divider through a draw hook, without changing TreeView item-height or spacing fields.
-- Includes navigation-tree diagnostic logging for investigating unexpected item indentation.
-- Guards UNICODE definitions to avoid macro-redefinition warnings.
+This limitation is not specific to the GitHub download or the Windhawk installation. Both use the same mod code and are subject to Explorer's behavior. **Version 1.1.2 does not fix this limitation.** The safest way to manage Quick Access pins is to disable **Hide Home** first, perform the pinning or unpinning operation, and leave Home visible when you need the navigation pane to show its pinned items.
 
-## Original functionality retained
+Upstream investigation: https://github.com/memstechtips/Winhance/issues/679
 
-- Eliminates flashing: periodic scans do a dry-run first and only freeze/redraw when deletions are needed.
-- Optional OneDrive toggle with configurable label.
-- Custom items hiding with exact/contains/startsWith matching and case sensitivity options.
-- Timing controls for initial pruning and periodic scans.
+## Installation and updates
 
-## Search keywords
+1. Download the `.wh.cpp` source from the project's GitHub Releases page, or use the source attached to the repository.
+2. Open Windhawk and choose **Create a new mod**, or open the existing installation for editing.
+3. Paste the complete source into the editor.
+4. Compile and enable the mod.
+5. Disable older copies so that only one version modifies Explorer's navigation tree.
 
-Windows 11, File Explorer, Explorer sidebar, navigation pane, left navigation pane, hide Home, hide Gallery, hide OneDrive, hide Recycle Bin except while open, custom navigation items, rounded hover highlight, accent color, transparency, Windhawk.
+The source uses Windhawk's `@compilerOptions` metadata for MinGW linker libraries. It does not rely on MSVC-only `#pragma comment(lib, ...)` directives.
 
-## Notes
+## Troubleshooting
 
-- Locale: matching is text-based ("Home", "Gallery", "OneDrive", "Recycle Bin"). Adjust the strings in the settings if your OS is not English (UK/US).
-- No registry changes are made. Unload the mod to restore the items immediately.
+- **Quick Access pins do not appear in the navigation pane:** turn off **Hide Home** before pinning or unpinning. See the known limitation above.
+- **A built-in item returns after Explorer refreshes:** leave the mod enabled; it rescans navigation trees at the configured interval.
+- **A label does not match your Windows language:** update the corresponding label in the Navigation section.
+- **A setting does not appear to apply:** save the setting and reload the mod. Some navigation-tree changes take effect on the next scan or when Explorer creates a new window.
+- **The navigation pane behaves unexpectedly:** collect the Windhawk log and Windows build number before reporting the issue.
+
+## Notices and license
+
+Maintained by **jsasay**. This project includes adapted MIT-licensed upstream components. Required copyright, license, and source notices are preserved in the source and in `THIRD-PARTY-NOTICES.md`: https://github.com/jsasay/explorer-navigation-pane-hider/blob/main/THIRD-PARTY-NOTICES.md
+
+This is an independently maintained project. It is not an official release from the upstream projects.
+
+## License
+
+MIT. See the project `LICENSE` and `THIRD-PARTY-NOTICES.md` files.
 */
 // ==/WindhawkModReadme==
 
@@ -71,50 +81,104 @@ Windows 11, File Explorer, Explorer sidebar, navigation pane, left navigation pa
 /*
 - hide:
   - home: true
+    $name: Hide Home
+    $description: >-
+      Known Windows 11 25H2 limitation: while Home is hidden, pinning or unpinning
+      Quick Access folders may make Home briefly flash and the navigation-pane pin
+      list may fail to update. This affects both GitHub and direct Windhawk installs.
+      For reliable pin management, turn this option off before changing pins.
   - gallery: true
+    $name: Hide Gallery
   - onedrive: true
+    $name: Hide OneDrive
   - recycleBin: true
+    $name: Hide Recycle Bin (except while open)
+    $description: Recycle Bin is shown in the Explorer window or tab currently displaying it.
+  - thisPC: false
+    $name: Hide This PC
+  - network: false
+    $name: Hide Network
+  - windows: false
+    $name: Hide Windows
+  - libraries: false
+    $name: Hide Libraries
+  - controlPanel: false
+    $name: Hide Control Panel
   - homeText: Home
+    $name: Home label
   - galleryText: Gallery
+    $name: Gallery label
   - onedriveText: OneDrive
+    $name: OneDrive label
   - recycleBinText: Recycle Bin
+    $name: Recycle Bin label
+  - thisPCText: This PC
+    $name: This PC label
+  - networkText: Network
+    $name: Network label
+  - windowsText: Windows
+    $name: Windows label
+  - librariesText: Libraries
+    $name: Libraries label
+  - controlPanelText: Control Panel
+    $name: Control Panel label
   - customEnabled: false
+    $name: Enable custom item filters
+    $description: Hide additional navigation entries using the matching rules below.
   - customText: ""
-  - customList: ""          # comma/semicolon/newline-separated list (e.g., "Network; This PC")
-  - matchMode: exact        # exact | contains | startsWith
+    $name: Single custom label
+    $description: One label to hide. Leave empty to skip this field.
+  - customList: ""
+    $name: Multiple custom labels
+    $description: Comma-, semicolon-, or newline-separated labels.
+  - matchMode: exact
+    $name: Custom match mode
+    $options:
+      - exact: Exact label
+      - contains: Contains text
+      - startsWith: Starts with text
   - caseSensitive: false
-  $name: Items to hide
-  $description: Toggle specific items and adjust their labels for non-English systems. Recycle Bin is hidden except while its Explorer window/tab is displaying it. To hide custom items, enable 'customEnabled', type one item in 'customText' or multiple in 'customList' (separated by comma/semicolon or newline), and choose match mode.
-
-- timing:
-  - scanIntervalMs: 300
-  - initialDelayMs: 0
-  $name: Timing
-  $description: Scan interval and optional first-time delay (per window). Use 0ms delay to hide immediately with no flash; use 200–400ms if you prefer to wait for Explorer to finish its initial layout before pruning.
+    $name: Case-sensitive matching
+  $name: "01 · Navigation"
+  $description: >-
+    Choose which built-in entries to hide, adjust labels for localized Windows
+    installations, and configure optional custom-item filters. Existing setting
+    IDs are retained for compatibility with saved preferences.
 
 - highlight:
   - enabled: true
     $name: Enable rounded highlight
+    $description: Applies the same static rounded styling to hovered and selected rows.
   - useAccentColor: true
     $name: Use Windows accent color
-    $description: Turn off to use the custom color below.
+    $description: Turn off to use the custom RGB color below.
   - customColor: "4CC2FF"
     $name: Custom color (RRGGBB)
   - transparency: 55
-    $name: Transparency (0-100%)
-    $description: 0 = opaque, 100 = invisible.
+    $name: Transparency (0–100%)
+    $description: 0 = opaque; 100 = invisible.
   - cornerRadius: 9
-    $name: Corner radius (0-18)
+    $name: Corner radius (0–18 px)
   - buttonHeight: 28
-    $name: Highlight height (18-40 px)
-    $description: Changes only the painted highlight, never Explorer's row height.
+    $name: Highlight height (18–40 px)
+    $description: Changes only the painted background, not Explorer's row height.
   - horizontalInset: 4
-    $name: Left inset (0-16 px)
+    $name: Left inset (0–16 px)
   - rightInset: 0
-    $name: Right inset (pin side, 0-16 px)
-    $description: Keep this at 0 to extend the highlight behind pinned-item icons instead of ending at the pin.
-  $name: Navigation item highlight
-  $description: Rounded hover and selected backgrounds for the left navigation pane.
+    $name: Pin-side inset (0–16 px)
+    $description: 0 extends the highlight behind pinned-item icons; increase to leave more space at the right edge.
+  $name: "02 · Appearance"
+  $description: Customize the static hover and selected-item background in the navigation pane. Animation is intentionally disabled.
+
+- timing:
+  - scanIntervalMs: 300
+    $name: Scan interval (100–10000 ms)
+    $description: How often the mod checks Explorer navigation trees for entries that need hiding.
+  - initialDelayMs: 0
+    $name: Initial delay (0–5000 ms)
+    $description: Optional wait after a new Explorer window is detected before its first cleanup pass.
+  $name: "03 · Performance"
+  $description: Adjust how frequently navigation trees are checked and how long the first cleanup pass waits.
 */
 // ==/WindhawkModSettings==
 
@@ -148,24 +212,25 @@ Windows 11, File Explorer, Explorer sidebar, navigation pane, left navigation pa
 #include <cmath>
 #include <atomic>
 
-#pragma comment(lib, "comctl32.lib")
-#pragma comment(lib, "uxtheme.lib")
-#pragma comment(lib, "gdi32.lib")
-#pragma comment(lib, "msimg32.lib")
-#pragma comment(lib, "dwmapi.lib")
-#pragma comment(lib, "ole32.lib")
-#pragma comment(lib, "oleaut32.lib")
-#pragma comment(lib, "shell32.lib")
-
 struct {
     bool hideHome;
     bool hideGallery;
     bool hideOneDrive;
     bool hideRecycleBin;
+    bool hideThisPC;
+    bool hideNetwork;
+    bool hideWindows;
+    bool hideLibraries;
+    bool hideControlPanel;
     std::wstring homeText;
     std::wstring galleryText;
     std::wstring onedriveText;
     std::wstring recycleBinText;
+    std::wstring thisPCText;
+    std::wstring networkText;
+    std::wstring windowsText;
+    std::wstring librariesText;
+    std::wstring controlPanelText;
 
     bool customEnabled;
     bool customCaseSensitive;
@@ -960,7 +1025,8 @@ static void ScrollNavToTop(HWND hTree) {
 }
 
 // Recursively delete or count matching items, return count affected
-static int PruneItemsCount(HWND hTree, HTREEITEM hItem, bool deleteItems, bool recycleBinIsOpen) {
+static int PruneItemsCount(HWND hTree, HTREEITEM hItem, bool deleteItems,
+                            bool recycleBinIsOpen) {
     if (!hItem) return 0;
 
     int affected = 0;
@@ -972,19 +1038,24 @@ static int PruneItemsCount(HWND hTree, HTREEITEM hItem, bool deleteItems, bool r
     }
 
     for (HTREEITEM s : siblings) {
-        // Recurse into children first
-        HTREEITEM child = (HTREEITEM)SendMessageW(hTree, TVM_GETNEXTITEM, TVGN_CHILD, (LPARAM)s);
-        if (child) {
-            affected += PruneItemsCount(hTree, child, deleteItems, recycleBinIsOpen);
-        }
-
-        // Check this item's text
         std::wstring text = GetTreeItemText(hTree, s);
 
+        HTREEITEM child = (HTREEITEM)SendMessageW(
+            hTree, TVM_GETNEXTITEM, TVGN_CHILD, (LPARAM)s);
+        if (child) {
+            affected += PruneItemsCount(
+                hTree, child, deleteItems, recycleBinIsOpen);
+        }
+
         // Built-ins: exact for Home/Gallery, contains for OneDrive (to catch “OneDrive – Personal” etc.)
-        bool matchHome     = g_settings.hideHome     && match_string(text, g_settings.homeText,     false, 0);
-        bool matchGallery  = g_settings.hideGallery  && match_string(text, g_settings.galleryText,  false, 0);
-        bool matchOneDrive = g_settings.hideOneDrive && match_string(text, g_settings.onedriveText, false, 1);
+        bool matchHome         = g_settings.hideHome         && match_string(text, g_settings.homeText,         false, 0);
+        bool matchGallery      = g_settings.hideGallery      && match_string(text, g_settings.galleryText,      false, 0);
+        bool matchOneDrive     = g_settings.hideOneDrive     && match_string(text, g_settings.onedriveText,     false, 1);
+        bool matchThisPC       = g_settings.hideThisPC       && match_string(text, g_settings.thisPCText,       false, 0);
+        bool matchNetwork      = g_settings.hideNetwork      && match_string(text, g_settings.networkText,      false, 0);
+        bool matchWindows      = g_settings.hideWindows      && match_string(text, g_settings.windowsText,      false, 0);
+        bool matchLibraries    = g_settings.hideLibraries    && match_string(text, g_settings.librariesText,    false, 0);
+        bool matchControlPanel = g_settings.hideControlPanel && match_string(text, g_settings.controlPanelText, false, 0);
         const bool isRecycleBinItem = match_string(text, g_settings.recycleBinText, false, 0);
         const bool keepRecycleBin = isRecycleBinItem && recycleBinIsOpen;
         const bool matchRecycleBin = g_settings.hideRecycleBin && isRecycleBinItem && !recycleBinIsOpen;
@@ -1001,7 +1072,9 @@ static int PruneItemsCount(HWND hTree, HTREEITEM hItem, bool deleteItems, bool r
             }
         }
 
-        if (matchHome || matchGallery || matchOneDrive || matchRecycleBin || matchCustom) {
+        if (matchHome || matchGallery || matchOneDrive || matchRecycleBin ||
+            matchThisPC || matchNetwork || matchWindows ||
+            matchLibraries || matchControlPanel || matchCustom) {
             if (deleteItems) {
                 SendMessageW(hTree, TVM_DELETEITEM, 0, (LPARAM)s);
             }
@@ -1065,10 +1138,15 @@ static bool ParseHexColor(PCWSTR text, COLORREF* color) {
 
 static void LoadSettings() {
     // Items
-    g_settings.hideHome     = !!Wh_GetIntSetting(L"hide.home");
-    g_settings.hideGallery  = !!Wh_GetIntSetting(L"hide.gallery");
-    g_settings.hideOneDrive = !!Wh_GetIntSetting(L"hide.onedrive");
-    g_settings.hideRecycleBin = !!Wh_GetIntSetting(L"hide.recycleBin");
+    g_settings.hideHome         = !!Wh_GetIntSetting(L"hide.home");
+    g_settings.hideGallery      = !!Wh_GetIntSetting(L"hide.gallery");
+    g_settings.hideOneDrive     = !!Wh_GetIntSetting(L"hide.onedrive");
+    g_settings.hideRecycleBin   = !!Wh_GetIntSetting(L"hide.recycleBin");
+    g_settings.hideThisPC       = !!Wh_GetIntSetting(L"hide.thisPC");
+    g_settings.hideNetwork      = !!Wh_GetIntSetting(L"hide.network");
+    g_settings.hideWindows      = !!Wh_GetIntSetting(L"hide.windows");
+    g_settings.hideLibraries    = !!Wh_GetIntSetting(L"hide.libraries");
+    g_settings.hideControlPanel = !!Wh_GetIntSetting(L"hide.controlPanel");
 
     {
         PCWSTR s = Wh_GetStringSetting(L"hide.homeText");
@@ -1088,6 +1166,31 @@ static void LoadSettings() {
     {
         PCWSTR s = Wh_GetStringSetting(L"hide.recycleBinText");
         g_settings.recycleBinText = s && *s ? s : L"Recycle Bin";
+        Wh_FreeStringSetting(s);
+    }
+    {
+        PCWSTR s = Wh_GetStringSetting(L"hide.thisPCText");
+        g_settings.thisPCText = s && *s ? s : L"This PC";
+        Wh_FreeStringSetting(s);
+    }
+    {
+        PCWSTR s = Wh_GetStringSetting(L"hide.networkText");
+        g_settings.networkText = s && *s ? s : L"Network";
+        Wh_FreeStringSetting(s);
+    }
+    {
+        PCWSTR s = Wh_GetStringSetting(L"hide.windowsText");
+        g_settings.windowsText = s && *s ? s : L"Windows";
+        Wh_FreeStringSetting(s);
+    }
+    {
+        PCWSTR s = Wh_GetStringSetting(L"hide.librariesText");
+        g_settings.librariesText = s && *s ? s : L"Libraries";
+        Wh_FreeStringSetting(s);
+    }
+    {
+        PCWSTR s = Wh_GetStringSetting(L"hide.controlPanelText");
+        g_settings.controlPanelText = s && *s ? s : L"Control Panel";
         Wh_FreeStringSetting(s);
     }
 
@@ -1157,9 +1260,11 @@ static void LoadSettings() {
         g_highlightCustomColor.store(parsedColor);
     }
 
-    Wh_Log(L"[ExplorerNavigationPaneHider] Settings: hideHome=%d hideGallery=%d hideOneDrive=%d hideRecycleBin=%d customEnabled=%d customCount=%d matchMode=%d caseSensitive=%d scanInterval=%dms initialDelay=%dms highlight=%d accent=%d transparency=%d%% radius=%d height=%d leftInset=%d rightInset=%d",
+    Wh_Log(L"[ExplorerNavigationPaneHider] Settings: Home=%d Gallery=%d OneDrive=%d RecycleBin=%d ThisPC=%d Network=%d Windows=%d Libraries=%d ControlPanel=%d customEnabled=%d customCount=%d matchMode=%d caseSensitive=%d scanInterval=%dms initialDelay=%dms highlight=%d accent=%d transparency=%d%% radius=%d height=%d leftInset=%d rightInset=%d",
         g_settings.hideHome, g_settings.hideGallery, g_settings.hideOneDrive,
-        g_settings.hideRecycleBin, g_settings.customEnabled, (int)g_settings.customTexts.size(),
+        g_settings.hideRecycleBin, g_settings.hideThisPC, g_settings.hideNetwork,
+        g_settings.hideWindows, g_settings.hideLibraries,
+        g_settings.hideControlPanel, g_settings.customEnabled, (int)g_settings.customTexts.size(),
         g_settings.customMatchMode, g_settings.customCaseSensitive,
         g_settings.scanIntervalMs, g_settings.initialDelayMs,
         g_highlightEnabled.load(), g_highlightUseAccent.load(),
