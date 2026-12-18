@@ -2,7 +2,7 @@
 // @id              explorer-navigation-pane-hider-jsasay
 // @name            Explorer Navigation Pane Hider
 // @description     Hide Home, Gallery, OneDrive, and custom items from the Windows 11 File Explorer navigation pane (left sidebar). Customize rounded hover highlights, accent color, and transparency.
-// @version         1.0.0
+// @version         1.0.1
 // @author          jsasay
 // @github          https://github.com/jsasay
 // @license         MIT
@@ -28,6 +28,11 @@ This fork retains the original navigation-item matching, pruning, timing, and cu
 - **jsasay** — independent maintenance, integration, and additional customization features in this fork: https://github.com/jsasay
 
 This is a separately maintained fork, not an update published by the original author. Original authorship and third-party attribution are preserved above and in the relevant source sections.
+
+## Release 1.0.1
+
+- Fixes clicked/selected navigation items so they keep the same rounded highlight as hovered items, even when Explorer paints through a buffered device context or the pointer moves away.
+- Removes cursor-dependent TreeView identification from the paint path; only themed TreeView item backgrounds in this Explorer process are customized.
 
 ## Release 1.0.0
 
@@ -495,42 +500,6 @@ static bool DrawNavigationHighlight(
     return drawn;
 }
 
-static bool IsNavigationTreeWindow(HWND hwnd) {
-    if (!hwnd || !IsWindow(hwnd))
-        return false;
-    wchar_t className[64] = {};
-    GetClassNameW(hwnd, className, ARRAYSIZE(className));
-    return wcscmp(className, L"SysTreeView32") == 0;
-}
-
-// Explorer frequently paints TreeView items through a memory/buffered HDC.
-// WindowFromDC therefore cannot reliably identify the originating control.
-// Resolve the navigation TreeView from the actual pointer position instead.
-static HWND FindNavigationTreeUnderCursor() {
-    POINT cursor{};
-    if (!GetCursorPos(&cursor))
-        return nullptr;
-
-    HWND hwnd = WindowFromPoint(cursor);
-    for (HWND current = hwnd; current; current = GetParent(current)) {
-        if (IsNavigationTreeWindow(current))
-            return current;
-    }
-
-    return nullptr;
-}
-
-static HWND FindNavigationTreeForDrawing(HDC hdc) {
-    // Use the owning HWND when the theme API supplied a window DC. Buffered
-    // drawing often has no HWND, so fall back to the control under the cursor.
-    HWND hwnd = hdc ? WindowFromDC(hdc) : nullptr;
-    for (HWND current = hwnd; current; current = GetParent(current)) {
-        if (IsNavigationTreeWindow(current))
-            return current;
-    }
-    return FindNavigationTreeUnderCursor();
-}
-
 static bool IsNavigationHighlightState(int state) {
     return state == TREIS_HOT || state == TREIS_SELECTED ||
            state == TREIS_SELECTEDNOTFOCUS || state == TREIS_HOTSELECTED;
@@ -544,13 +513,12 @@ static bool TryDrawNavigationHighlight(
         return false;
     }
 
-    HWND tree = FindNavigationTreeForDrawing(hdc);
-    if (!tree)
-        return false;
-
-    // Paint the highlight directly in the row Explorer is currently drawing.
-    // No interpolation, timers, polling, or cross-row clipping: hover changes
-    // immediately to the row under the pointer without adding UI lag.
+    // This mod is loaded only into explorer.exe. Explorer may paint its
+    // navigation TreeView through a buffered HDC, for which WindowFromDC can
+    // return null, and selected rows are often repainted after the pointer has
+    // moved away. Do not use the cursor or HDC-to-window lookup as a gate:
+    // those checks work for hover but can miss the clicked/selected state.
+    // Restrict the replacement to TreeView item backgrounds in this process.
     return DrawNavigationHighlight(hdc, rect, clipRect);
 }
 
