@@ -25,7 +25,7 @@ Section	Contents
 03 · Performance	Navigation-tree scan interval and initial delay
 Existing Windhawk setting paths are retained where applicable to avoid resetting saved preferences during the settings-layout update.
 Installation
-1. Download explorer-navigation-pane-hider-jsasay-1.1.2.wh.cpp from Releases.
+1. Download explorer-navigation-pane-hider.wh.cpp from Releases.
 2. Open Windhawk. Choose Create a new mod, or open your existing installation for editing.
 3. Paste the complete .wh.cpp source into the editor.
 4. Compile the mod and enable it.
