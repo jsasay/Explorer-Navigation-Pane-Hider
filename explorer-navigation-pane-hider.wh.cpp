@@ -1,14 +1,14 @@
 // ==WindhawkMod==
 // @id              explorer-navigation-pane-hider-jsasay
 // @name            Explorer Navigation Pane Hider
-// @description     Hide Home, Gallery, OneDrive, and custom items from the Windows 11 File Explorer navigation pane (left sidebar). Customize rounded hover highlights, accent color, and transparency.
-// @version         1.0.1
+// @description     Hide Home, Gallery, OneDrive, Recycle Bin, and custom items from the Windows 11 File Explorer navigation pane. Recycle Bin appears while its Explorer window/tab is open.
+// @version         1.0.2
 // @author          jsasay
 // @github          https://github.com/jsasay
 // @license         MIT
 // @include         %SystemRoot%\explorer.exe
 // @architecture    x86-64
-// @compilerOptions -lcomctl32 -luxtheme -lgdi32 -lmsimg32 -ldwmapi
+// @compilerOptions -lcomctl32 -luxtheme -lgdi32 -lmsimg32 -ldwmapi -lole32 -loleaut32 -lshell32 -luuid
 // ==/WindhawkMod==
 
 
@@ -16,7 +16,7 @@
 /*
 # Explorer Navigation Pane Hider
 
-A customizable Windows 11 File Explorer navigation pane (left sidebar) hider, independently maintained by **jsasay**. Hide Home, Gallery, OneDrive, and other selected navigation items; customize the rounded hover/selection highlight, color, and transparency. Based on the original mod by **rinosaur681**:
+A customizable Windows 11 File Explorer navigation pane (left sidebar) hider, independently maintained by **jsasay**. Hide Home, Gallery, OneDrive, Recycle Bin (except while it is open), and other selected navigation items; customize the rounded hover/selection highlight, color, and transparency. Based on the original mod by **rinosaur681**:
 https://github.com/rinosaur681
 
 This fork retains the original navigation-item matching, pruning, timing, and custom-label functionality. It adds configurable rounded navigation highlights, Windows accent or custom colors, transparency, pinned-item gutter coverage, and optional Home/Gallery divider suppression without changing TreeView row metrics.
@@ -28,6 +28,11 @@ This fork retains the original navigation-item matching, pruning, timing, and cu
 - **jsasay** — independent maintenance, integration, and additional customization features in this fork: https://github.com/jsasay
 
 This is a separately maintained fork, not an update published by the original author. Original authorship and third-party attribution are preserved above and in the relevant source sections.
+
+## Release 1.0.2
+
+- Adds automatic Recycle Bin visibility management: the navigation-pane item is hidden during normal browsing and is preserved while an Explorer window/tab is displaying the Recycle Bin. It is hidden again after navigating away; closing the Recycle Bin window/tab naturally removes that window's navigation tree.
+- Detects the current Shell folder using the Explorer Shell view's absolute PIDL and the Windows Recycle Bin known-folder ID, with display-name/URL fallbacks. Detection is performed on the worker thread and is scoped to each Explorer window.
 
 ## Release 1.0.1
 
@@ -53,11 +58,11 @@ This is a separately maintained fork, not an update published by the original au
 
 ## Search keywords
 
-Windows 11, File Explorer, Explorer sidebar, navigation pane, left navigation pane, hide Home, hide Gallery, hide OneDrive, custom navigation items, rounded hover highlight, accent color, transparency, Windhawk.
+Windows 11, File Explorer, Explorer sidebar, navigation pane, left navigation pane, hide Home, hide Gallery, hide OneDrive, hide Recycle Bin except while open, custom navigation items, rounded hover highlight, accent color, transparency, Windhawk.
 
 ## Notes
 
-- Locale: matching is text-based ("Home", "Gallery", "OneDrive"). Adjust the strings in the settings if your OS is not English (UK/US).
+- Locale: matching is text-based ("Home", "Gallery", "OneDrive", "Recycle Bin"). Adjust the strings in the settings if your OS is not English (UK/US).
 - No registry changes are made. Unload the mod to restore the items immediately.
 */
 // ==/WindhawkModReadme==
@@ -68,16 +73,18 @@ Windows 11, File Explorer, Explorer sidebar, navigation pane, left navigation pa
   - home: true
   - gallery: true
   - onedrive: true
+  - recycleBin: true
   - homeText: Home
   - galleryText: Gallery
   - onedriveText: OneDrive
+  - recycleBinText: Recycle Bin
   - customEnabled: false
   - customText: ""
   - customList: ""          # comma/semicolon/newline-separated list (e.g., "Network; This PC")
   - matchMode: exact        # exact | contains | startsWith
   - caseSensitive: false
   $name: Items to hide
-  $description: Toggle specific items and adjust their labels for non-English systems. To hide custom items, enable 'customEnabled', type one item in 'customText' or multiple in 'customList' (separated by comma/semicolon or newline), and choose match mode.
+  $description: Toggle specific items and adjust their labels for non-English systems. Recycle Bin is hidden except while its Explorer window/tab is displaying it. To hide custom items, enable 'customEnabled', type one item in 'customText' or multiple in 'customList' (separated by comma/semicolon or newline), and choose match mode.
 
 - timing:
   - scanIntervalMs: 300
@@ -124,6 +131,13 @@ Windows 11, File Explorer, Explorer sidebar, navigation pane, left navigation pa
 #include <uxtheme.h>
 #include <vssym32.h>
 #include <dwmapi.h>
+#include <exdisp.h>
+#include <servprov.h>
+#include <shlguid.h>
+#include <shobjidl.h>
+#include <shlobj.h>
+#include <knownfolders.h>
+#include <oleauto.h>
 #include <string>
 #include <vector>
 #include <unordered_set>
@@ -139,14 +153,19 @@ Windows 11, File Explorer, Explorer sidebar, navigation pane, left navigation pa
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "msimg32.lib")
 #pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "oleaut32.lib")
+#pragma comment(lib, "shell32.lib")
 
 struct {
     bool hideHome;
     bool hideGallery;
     bool hideOneDrive;
+    bool hideRecycleBin;
     std::wstring homeText;
     std::wstring galleryText;
     std::wstring onedriveText;
+    std::wstring recycleBinText;
 
     bool customEnabled;
     bool customCaseSensitive;
@@ -740,6 +759,154 @@ static std::wstring GetTreeItemText(HWND hTree, HTREEITEM hItem) {
     return L"";
 }
 
+// Cheap TreeView-only check used to avoid COM work when the hidden Recycle Bin
+// node is not present in this navigation tree.
+static bool TreeContainsExactText(
+    HWND hTree, HTREEITEM first, const std::wstring& text) {
+    if (!hTree || text.empty())
+        return false;
+
+    for (HTREEITEM item = first; item;
+         item = (HTREEITEM)SendMessageW(
+             hTree, TVM_GETNEXTITEM, TVGN_NEXT, (LPARAM)item)) {
+        if (iequals(GetTreeItemText(hTree, item), text))
+            return true;
+
+        HTREEITEM child = (HTREEITEM)SendMessageW(
+            hTree, TVM_GETNEXTITEM, TVGN_CHILD, (LPARAM)item);
+        if (child && TreeContainsExactText(hTree, child, text))
+            return true;
+    }
+    return false;
+}
+
+// Determine whether this specific Explorer window/tab is currently displaying
+// the Recycle Bin. Comparing absolute Shell PIDLs avoids relying on localized
+// window titles or filesystem paths (Recycle Bin is a virtual Shell folder).
+static bool IsExplorerWindowShowingRecycleBin(
+    HWND explorerWindow,
+    IShellWindows* shellWindows,
+    PCIDLIST_ABSOLUTE recycleBinPidl) {
+    if (!explorerWindow || !shellWindows)
+        return false;
+
+    long count = 0;
+    if (FAILED(shellWindows->get_Count(&count)))
+        return false;
+
+    for (long index = 0; index < count; ++index) {
+        VARIANT itemIndex = {};
+        V_VT(&itemIndex) = VT_I4;
+        V_I4(&itemIndex) = index;
+
+        IDispatch* dispatch = nullptr;
+        if (FAILED(shellWindows->Item(itemIndex, &dispatch)) || !dispatch)
+            continue;
+
+        IWebBrowser2* browser = nullptr;
+        HRESULT queryBrowser = dispatch->QueryInterface(
+            IID_IWebBrowser2, reinterpret_cast<void**>(&browser));
+        dispatch->Release();
+        if (FAILED(queryBrowser) || !browser)
+            continue;
+
+        SHANDLE_PTR browserHwnd = 0;
+        const HRESULT hwndResult = browser->get_HWND(&browserHwnd);
+        if (FAILED(hwndResult) || reinterpret_cast<HWND>(browserHwnd) != explorerWindow) {
+            browser->Release();
+            continue;
+        }
+
+        bool isRecycleBin = false;
+
+        // Preferred check: ask the active Shell view for its current folder PIDL.
+        IServiceProvider* serviceProvider = nullptr;
+        if (SUCCEEDED(browser->QueryInterface(
+                IID_IServiceProvider, reinterpret_cast<void**>(&serviceProvider))) &&
+            serviceProvider) {
+            IShellBrowser* shellBrowser = nullptr;
+            if (SUCCEEDED(serviceProvider->QueryService(
+                    SID_STopLevelBrowser, IID_IShellBrowser,
+                    reinterpret_cast<void**>(&shellBrowser))) && shellBrowser) {
+                IShellView* activeView = nullptr;
+                if (SUCCEEDED(shellBrowser->QueryActiveShellView(&activeView)) && activeView) {
+                    IFolderView* folderView = nullptr;
+                    if (SUCCEEDED(activeView->QueryInterface(
+                            IID_IFolderView, reinterpret_cast<void**>(&folderView))) &&
+                        folderView) {
+                        IPersistFolder2* persistFolder = nullptr;
+                        if (SUCCEEDED(folderView->GetFolder(
+                                IID_IPersistFolder2,
+                                reinterpret_cast<void**>(&persistFolder))) &&
+                            persistFolder) {
+                            PIDLIST_ABSOLUTE currentFolderPidl = nullptr;
+                            if (SUCCEEDED(persistFolder->GetCurFolder(&currentFolderPidl)) &&
+                                currentFolderPidl && recycleBinPidl) {
+                                isRecycleBin = ILIsEqual(
+                                    currentFolderPidl, recycleBinPidl) != FALSE;
+                            }
+                            // Some Shell folders can have equivalent PIDLs with
+                            // different binary representations. Use the canonical
+                            // parsing name as a second, non-binary identity check.
+                            if (!isRecycleBin && currentFolderPidl) {
+                                PWSTR parsingName = nullptr;
+                                if (SUCCEEDED(SHGetNameFromIDList(
+                                        currentFolderPidl,
+                                        SIGDN_DESKTOPABSOLUTEPARSING,
+                                        &parsingName)) && parsingName) {
+                                    const std::wstring parsingPath(parsingName);
+                                    isRecycleBin =
+                                        contains_ci(parsingPath, L"645ff040-5081-101b-9f08-00aa002f954e") ||
+                                        contains_ci(parsingPath, L"b7534046-3ecb-4c18-be4e-64cd4cb7d6ac") ||
+                                        (!g_settings.recycleBinText.empty() &&
+                                         iequals(parsingPath, g_settings.recycleBinText));
+                                    CoTaskMemFree(parsingName);
+                                }
+                            }
+                            if (currentFolderPidl)
+                                CoTaskMemFree(currentFolderPidl);
+                            persistFolder->Release();
+                        }
+                        folderView->Release();
+                    }
+                    activeView->Release();
+                }
+                shellBrowser->Release();
+            }
+            serviceProvider->Release();
+        }
+
+        // Fallbacks for shell builds where the view does not expose IPersistFolder2.
+        if (!isRecycleBin) {
+            BSTR locationUrl = nullptr;
+            if (SUCCEEDED(browser->get_LocationURL(&locationUrl)) && locationUrl) {
+                const std::wstring url(locationUrl, SysStringLen(locationUrl));
+                isRecycleBin = contains_ci(
+                    url, L"645ff040-5081-101b-9f08-00aa002f954e") ||
+                    contains_ci(url, L"b7534046-3ecb-4c18-be4e-64cd4cb7d6ac") ||
+                    contains_ci(url, L"RecycleBinFolder");
+                SysFreeString(locationUrl);
+            }
+        }
+
+        if (!isRecycleBin) {
+            BSTR locationName = nullptr;
+            if (SUCCEEDED(browser->get_LocationName(&locationName)) && locationName) {
+                const std::wstring name(locationName, SysStringLen(locationName));
+                isRecycleBin = !g_settings.recycleBinText.empty() &&
+                    iequals(name, g_settings.recycleBinText);
+                SysFreeString(locationName);
+            }
+        }
+
+        browser->Release();
+        if (isRecycleBin)
+            return true;
+    }
+
+    return false;
+}
+
 // Log the Explorer TreeView hierarchy to diagnose the extra Desktop indent.
 // Moving shell-owned TreeView nodes without knowing their real parent can break
 // Explorer's internal node bookkeeping, so this is deliberately diagnostic.
@@ -793,7 +960,7 @@ static void ScrollNavToTop(HWND hTree) {
 }
 
 // Recursively delete or count matching items, return count affected
-static int PruneItemsCount(HWND hTree, HTREEITEM hItem, bool deleteItems) {
+static int PruneItemsCount(HWND hTree, HTREEITEM hItem, bool deleteItems, bool recycleBinIsOpen) {
     if (!hItem) return 0;
 
     int affected = 0;
@@ -808,7 +975,7 @@ static int PruneItemsCount(HWND hTree, HTREEITEM hItem, bool deleteItems) {
         // Recurse into children first
         HTREEITEM child = (HTREEITEM)SendMessageW(hTree, TVM_GETNEXTITEM, TVGN_CHILD, (LPARAM)s);
         if (child) {
-            affected += PruneItemsCount(hTree, child, deleteItems);
+            affected += PruneItemsCount(hTree, child, deleteItems, recycleBinIsOpen);
         }
 
         // Check this item's text
@@ -818,10 +985,14 @@ static int PruneItemsCount(HWND hTree, HTREEITEM hItem, bool deleteItems) {
         bool matchHome     = g_settings.hideHome     && match_string(text, g_settings.homeText,     false, 0);
         bool matchGallery  = g_settings.hideGallery  && match_string(text, g_settings.galleryText,  false, 0);
         bool matchOneDrive = g_settings.hideOneDrive && match_string(text, g_settings.onedriveText, false, 1);
+        const bool isRecycleBinItem = match_string(text, g_settings.recycleBinText, false, 0);
+        const bool keepRecycleBin = isRecycleBinItem && recycleBinIsOpen;
+        const bool matchRecycleBin = g_settings.hideRecycleBin && isRecycleBinItem && !recycleBinIsOpen;
 
-        // Custom list: user-configurable match mode + case sensitivity
+        // Custom list: user-configurable match mode + case sensitivity.
+        // The current Recycle Bin item is exempt while its own view is open.
         bool matchCustom = false;
-        if (g_settings.customEnabled && !g_settings.customTexts.empty()) {
+        if (!keepRecycleBin && g_settings.customEnabled && !g_settings.customTexts.empty()) {
             for (const auto& pat : g_settings.customTexts) {
                 if (match_string(text, pat, g_settings.customCaseSensitive, g_settings.customMatchMode)) {
                     matchCustom = true;
@@ -830,7 +1001,7 @@ static int PruneItemsCount(HWND hTree, HTREEITEM hItem, bool deleteItems) {
             }
         }
 
-        if (matchHome || matchGallery || matchOneDrive || matchCustom) {
+        if (matchHome || matchGallery || matchOneDrive || matchRecycleBin || matchCustom) {
             if (deleteItems) {
                 SendMessageW(hTree, TVM_DELETEITEM, 0, (LPARAM)s);
             }
@@ -843,14 +1014,14 @@ static int PruneItemsCount(HWND hTree, HTREEITEM hItem, bool deleteItems) {
 }
 
 // Remove items from a given TreeView, return true if anything changed
-static bool RemoveHomeAndGallery(HWND hTree) {
+static bool RemoveHomeAndGallery(HWND hTree, bool recycleBinIsOpen) {
     if (!hTree) return false;
 
     HTREEITEM root = (HTREEITEM)SendMessageW(hTree, TVM_GETNEXTITEM, TVGN_ROOT, 0);
     if (!root) return false;
 
     // First do a dry-run to check if anything would be removed.
-    int wouldDelete = PruneItemsCount(hTree, root, false);
+    int wouldDelete = PruneItemsCount(hTree, root, false, recycleBinIsOpen);
     if (wouldDelete <= 0) {
         // Nothing to do; avoid touching redraw or scroll = no flash
         return false;
@@ -858,7 +1029,7 @@ static bool RemoveHomeAndGallery(HWND hTree) {
 
     // Freeze redraw to avoid flicker and unwanted auto-scroll during deletions
     SendMessageW(hTree, WM_SETREDRAW, FALSE, 0);
-    int deleted = PruneItemsCount(hTree, root, true);
+    int deleted = PruneItemsCount(hTree, root, true, recycleBinIsOpen);
     SendMessageW(hTree, WM_SETREDRAW, TRUE, 0);
 
     if (deleted > 0) {
@@ -897,6 +1068,7 @@ static void LoadSettings() {
     g_settings.hideHome     = !!Wh_GetIntSetting(L"hide.home");
     g_settings.hideGallery  = !!Wh_GetIntSetting(L"hide.gallery");
     g_settings.hideOneDrive = !!Wh_GetIntSetting(L"hide.onedrive");
+    g_settings.hideRecycleBin = !!Wh_GetIntSetting(L"hide.recycleBin");
 
     {
         PCWSTR s = Wh_GetStringSetting(L"hide.homeText");
@@ -911,6 +1083,11 @@ static void LoadSettings() {
     {
         PCWSTR s = Wh_GetStringSetting(L"hide.onedriveText");
         g_settings.onedriveText = s && *s ? s : L"OneDrive";
+        Wh_FreeStringSetting(s);
+    }
+    {
+        PCWSTR s = Wh_GetStringSetting(L"hide.recycleBinText");
+        g_settings.recycleBinText = s && *s ? s : L"Recycle Bin";
         Wh_FreeStringSetting(s);
     }
 
@@ -980,9 +1157,9 @@ static void LoadSettings() {
         g_highlightCustomColor.store(parsedColor);
     }
 
-    Wh_Log(L"[ExplorerNavigationPaneHider] Settings: hideHome=%d hideGallery=%d hideOneDrive=%d customEnabled=%d customCount=%d matchMode=%d caseSensitive=%d scanInterval=%dms initialDelay=%dms highlight=%d accent=%d transparency=%d%% radius=%d height=%d leftInset=%d rightInset=%d",
+    Wh_Log(L"[ExplorerNavigationPaneHider] Settings: hideHome=%d hideGallery=%d hideOneDrive=%d hideRecycleBin=%d customEnabled=%d customCount=%d matchMode=%d caseSensitive=%d scanInterval=%dms initialDelay=%dms highlight=%d accent=%d transparency=%d%% radius=%d height=%d leftInset=%d rightInset=%d",
         g_settings.hideHome, g_settings.hideGallery, g_settings.hideOneDrive,
-        g_settings.customEnabled, (int)g_settings.customTexts.size(),
+        g_settings.hideRecycleBin, g_settings.customEnabled, (int)g_settings.customTexts.size(),
         g_settings.customMatchMode, g_settings.customCaseSensitive,
         g_settings.scanIntervalMs, g_settings.initialDelayMs,
         g_highlightEnabled.load(), g_highlightUseAccent.load(),
@@ -1004,9 +1181,31 @@ static void InvalidateExplorerNavigationTrees() {
 
 // Worker thread: handle first-time open cleanly, then periodic pruning
 static DWORD WINAPI WorkerProc(LPVOID) {
-    // Ensure comctl is initialized (for TreeView)
+    // Ensure comctl is initialized (for TreeView).
     INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_TREEVIEW_CLASSES };
     InitCommonControlsEx(&icc);
+
+    // Shell-window enumeration and Shell-view inspection require COM. Keep the
+    // worker in an STA and reuse the ShellWindows object across scan iterations.
+    const HRESULT comInitResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool comInitialized = SUCCEEDED(comInitResult);
+    IShellWindows* shellWindows = nullptr;
+    PIDLIST_ABSOLUTE recycleBinPidl = nullptr;
+    if (comInitialized) {
+        HRESULT shellWindowsResult = CoCreateInstance(
+            CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER,
+            IID_IShellWindows, reinterpret_cast<void**>(&shellWindows));
+        if (FAILED(shellWindowsResult)) {
+            Wh_Log(L"[ExplorerNavigationPaneHider] Failed to create ShellWindows automation object (0x%08X)", shellWindowsResult);
+        }
+        HRESULT recycleBinResult = SHGetKnownFolderIDList(
+            FOLDERID_RecycleBinFolder, 0, nullptr, &recycleBinPidl);
+        if (FAILED(recycleBinResult)) {
+            Wh_Log(L"[ExplorerNavigationPaneHider] Failed to get Recycle Bin known-folder PIDL (0x%08X); name/URL detection will be used", recycleBinResult);
+        }
+    } else {
+        Wh_Log(L"[ExplorerNavigationPaneHider] COM initialization failed (0x%08X); Recycle Bin will use the default hidden behavior", comInitResult);
+    }
 
     while (!g_stopWorker) {
         auto explorers = GetExplorerWindows();
@@ -1032,6 +1231,17 @@ static DWORD WINAPI WorkerProc(LPVOID) {
             HWND tree = GetExplorerNavTree(ex);
             if (!tree || !IsWindow(tree)) continue;
 
+            // Recycle Bin is exempt from pruning only in the Explorer window/tab
+            // whose Shell view is displaying it. Avoid COM calls entirely when
+            // the Recycle Bin row is not present in this TreeView.
+            HTREEITEM currentRoot = (HTREEITEM)SendMessageW(
+                tree, TVM_GETNEXTITEM, TVGN_ROOT, 0);
+            const bool shouldCheckRecycleBin =
+                (g_settings.hideRecycleBin || g_settings.customEnabled) &&
+                TreeContainsExactText(tree, currentRoot, g_settings.recycleBinText);
+            const bool recycleBinIsOpen = shouldCheckRecycleBin &&
+                IsExplorerWindowShowingRecycleBin(ex, shellWindows, recycleBinPidl);
+
             // First time we see this window: record the time
             if (g_firstSeenTick.find(ex) == g_firstSeenTick.end()) {
                 g_firstSeenTick[ex] = now;
@@ -1051,7 +1261,7 @@ static DWORD WINAPI WorkerProc(LPVOID) {
 
                 SendMessageW(tree, WM_SETREDRAW, FALSE, 0);
                 HTREEITEM root = (HTREEITEM)SendMessageW(tree, TVM_GETNEXTITEM, TVGN_ROOT, 0);
-                if (root) (void)PruneItemsCount(tree, root, true);
+                if (root) (void)PruneItemsCount(tree, root, true, recycleBinIsOpen);
                 SendMessageW(tree, WM_SETREDRAW, TRUE, 0);
 
                 LogNavigationTreeLayout(tree);
@@ -1063,7 +1273,7 @@ static DWORD WINAPI WorkerProc(LPVOID) {
                 Wh_Log(L"[ExplorerNavigationPaneHider] Initial prune done for window 0x%p", ex);
             } else {
                 // Subsequent scans: prune only if items got re-added; avoid touching scroll when no change
-                (void)RemoveHomeAndGallery(tree);
+                (void)RemoveHomeAndGallery(tree, recycleBinIsOpen);
             }
         }
 
@@ -1073,6 +1283,14 @@ static DWORD WINAPI WorkerProc(LPVOID) {
             Sleep(50);
         }
     }
+
+    if (shellWindows)
+        shellWindows->Release();
+    if (recycleBinPidl)
+        CoTaskMemFree(recycleBinPidl);
+    if (comInitialized)
+        CoUninitialize();
+
     return 0;
 }
 
